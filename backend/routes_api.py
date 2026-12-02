@@ -115,6 +115,55 @@ async def api_linkage_evaluate(request: Request, data: dict[str, Any]) -> dict[s
     }
 
 
+@get("/api/intake/formal")
+async def api_intake_formal(request: Request) -> dict[str, Any]:
+    _user(request)
+    return {"items": intake_svc.list_formal()}
+
+
+@get("/api/intake/shadow")
+async def api_intake_shadow(request: Request) -> dict[str, Any]:
+    _user(request)
+    return {"items": intake_svc.list_shadow()}
+
+
+@post("/api/intake/{item_id:int}/merge")
+async def api_intake_merge(request: Request, item_id: int) -> dict[str, Any]:
+    u = _require_write(request)
+    try:
+        item = intake_svc.merge_to_formal(item_id, u["username"])
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"item": item}
+
+
+@get("/api/surveys/reconcile/{box_code:str}")
+async def api_survey_reconcile(request: Request, box_code: str) -> dict[str, Any]:
+    _user(request)
+    return survey_svc.reconcile_light(box_code)
+
+
+@post("/api/lanes/{lane_code:str}/occupy")
+async def api_lane_occupy(request: Request, lane_code: str, data: dict[str, Any]) -> dict[str, Any]:
+    u = _require_write(request)
+    try:
+        occ = lane_svc.occupy_lane(
+            lane_code,
+            str(data.get("box_code") or ""),
+            str(data.get("lot_no") or ""),
+            u["username"],
+        )
+    except ValueError as e:
+        raise HTTPException(status_code=409, detail=str(e)) from e
+    return {"occupancy": occ}
+
+
+@get("/api/lanes/{lane_code:str}/occupancy")
+async def api_lane_occupancy(request: Request, lane_code: str) -> dict[str, Any]:
+    _user(request)
+    return {"items": lane_svc.list_occupancy(lane_code)}
+
+
 def _bind_crud(svc: Any, prefix: str, tag: str) -> list[Callable[..., Any]]:
     @get(prefix, name=f"list_{tag}")
     async def list_items(request: Request) -> dict[str, Any]:
@@ -178,6 +227,12 @@ API_HANDLERS: list[Any] = [
     api_policy,
     api_health,
     api_linkage_evaluate,
+    api_intake_formal,
+    api_intake_shadow,
+    api_intake_merge,
+    api_survey_reconcile,
+    api_lane_occupy,
+    api_lane_occupancy,
     *_bind_crud(lane_svc, "/api/lanes", "lanes"),
     *_bind_crud(intake_svc, "/api/intake", "intake"),
     *_bind_crud(logger_svc, "/api/loggers", "loggers"),

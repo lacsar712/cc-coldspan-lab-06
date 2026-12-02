@@ -4,7 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from db import audit, connect, now_iso
+from db import audit, audit_in, connect, now_iso
+
+MERGE_REJECT_REASON = "影收影子禁止并入正式账：影子行只入影册，正式集合须新建正式收货行"
 
 
 def _row(r: Any) -> dict[str, Any]:
@@ -14,6 +16,26 @@ def _row(r: Any) -> dict[str, Any]:
 def list_items(limit: int = 200) -> list[dict[str, Any]]:
     with connect() as conn:
         cur = conn.execute("SELECT * FROM intake_lot ORDER BY id DESC LIMIT ?", (limit,))
+        return [_row(x) for x in cur.fetchall()]
+
+
+def list_formal(limit: int = 200) -> list[dict[str, Any]]:
+    """正式集合：收货账只读正式收货行，影册之外。"""
+    with connect() as conn:
+        cur = conn.execute(
+            "SELECT * FROM intake_lot WHERE status='正式收货' ORDER BY id DESC LIMIT ?",
+            (limit,),
+        )
+        return [_row(x) for x in cur.fetchall()]
+
+
+def list_shadow(limit: int = 200) -> list[dict[str, Any]]:
+    """影册：影收行单列成册，不混进正式集合。"""
+    with connect() as conn:
+        cur = conn.execute(
+            "SELECT * FROM intake_lot WHERE status='影收' ORDER BY id DESC LIMIT ?",
+            (limit,),
+        )
         return [_row(x) for x in cur.fetchall()]
 
 
@@ -55,6 +77,32 @@ def create_item(payload: dict[str, Any], actor: str) -> dict[str, Any]:
     return item
 
 
+def _reject_merge(item: dict[str, Any], actor: str) -> None:
+    """拒回并账：拒因写回收货详情，审计与业务写同事务双写。"""
+    reason = f"{MERGE_REJECT_REASON}（lot_no={item.get('lot_no')} box={item.get('box_code')}）"
+    with connect() as conn:
+        conn.execute(
+            "UPDATE intake_lot SET merge_reject_reason=?, updated_at=? WHERE id=?",
+            (reason, now_iso(), item["id"]),
+        )
+        audit_in(conn, "intake_lot", int(item["id"]), "merge_reject", reason, actor)
+        conn.commit()
+    raise ValueError(reason)
+
+
+def merge_to_formal(item_id: int, actor: str) -> dict[str, Any]:
+    """并账写口：本链只堵收货影并进正式账，影子一律拒回。"""
+    item = get_item(item_id)
+    if not item:
+        raise ValueError("记录不存在")
+    st = str(item.get("status") or "")
+    if st == "影收":
+        _reject_merge(item, actor)
+    if st == "正式收货":
+        raise ValueError("已是正式收货，禁止重复并账")
+    raise ValueError(f"状态「{st}」不得并账")
+
+
 def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     if not status:
         raise ValueError("状态不能为空")
@@ -63,6 +111,8 @@ def update_status(item_id: int, status: str, actor: str) -> dict[str, Any]:
     old = get_item(item_id)
     if not old:
         raise ValueError("记录不存在")
+    if str(old.get("status")) == "影收" and status == "正式收货":
+        _reject_merge(old, actor)
     with connect() as conn:
         conn.execute("UPDATE intake_lot SET status=?, updated_at=? WHERE id=?", (status, now_iso(), item_id))
         conn.commit()

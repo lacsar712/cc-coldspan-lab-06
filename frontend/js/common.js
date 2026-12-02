@@ -35,6 +35,7 @@ window.CS = {
     survey_no: "贯验单号",
     kit_light: "齐套灯",
     concluded_at: "收口时刻",
+    merge_reject_reason: "并账拒因",
   },
   STATUS_CLASS: {
     "启用": "st-ok",

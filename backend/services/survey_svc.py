@@ -81,6 +81,29 @@ def search_keyword(kw: str) -> list[dict[str, Any]]:
     return [r for r in rows if kw in "|".join(str(v) for v in r.values())]
 
 
+def reconcile_light(box_code: str) -> dict[str, Any]:
+    """对账灯：只认正式收货；影收行剔出正式集合，单列影账角。"""
+    box_code = (box_code or "").strip()
+    with connect() as conn:
+        rows = conn.execute(
+            "SELECT id, lot_no, qty, status FROM intake_lot WHERE box_code=? ORDER BY id DESC",
+            (box_code,),
+        ).fetchall()
+    lots = [dict(r) for r in rows]
+    formal = [r for r in lots if r["status"] == "正式收货"]
+    shadow = [r for r in lots if r["status"] == "影收"]
+    received = bool(formal)
+    return {
+        "box_code": box_code,
+        "light": "已收" if received else "未收",
+        "received": received,
+        "formal_lots": formal,
+        "shadow_lots": shadow,
+        "shadow_excluded": len(shadow),
+        "note": "对账灯只认正式收货；影收行不计入已收，禁止把影子标绿。",
+    }
+
+
 def summarize() -> dict[str, Any]:
     rows = list_items(500)
     by_status: dict[str, int] = {}

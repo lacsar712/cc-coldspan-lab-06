@@ -112,6 +112,16 @@ CREATE TABLE IF NOT EXISTS handoff_survey (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS lane_occupancy (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    lane_code TEXT NOT NULL,
+    box_code TEXT NOT NULL,
+    lot_no TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    UNIQUE(lane_code, box_code)
+);
+
 CREATE TABLE IF NOT EXISTS audit_trail (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     entity TEXT NOT NULL,
@@ -144,6 +154,16 @@ def ensure_db() -> None:
     with sqlite3.connect(DB_PATH) as conn:
         conn.executescript(SCHEMA_SQL)
         conn.commit()
+    _ensure_columns()
+
+
+def _ensure_columns() -> None:
+    """老库补列：intake_lot.merge_reject_reason（并账拒因落在收货详情）。"""
+    with sqlite3.connect(DB_PATH) as conn:
+        cols = {str(r[1]) for r in conn.execute("PRAGMA table_info(intake_lot)").fetchall()}
+        if "merge_reject_reason" not in cols:
+            conn.execute("ALTER TABLE intake_lot ADD COLUMN merge_reject_reason TEXT")
+        conn.commit()
 
 
 @contextmanager
@@ -164,6 +184,14 @@ def audit(entity: str, entity_id: int | None, action: str, detail: str, actor: s
             (entity, entity_id, action, detail, actor, now_iso()),
         )
         conn.commit()
+
+
+def audit_in(conn: sqlite3.Connection, entity: str, entity_id: int | None, action: str, detail: str, actor: str) -> None:
+    """同事务双写：调用方持连接，审计随业务写一起提交/回滚。"""
+    conn.execute(
+        "INSERT INTO audit_trail(entity, entity_id, action, detail, actor, created_at) VALUES (?,?,?,?,?,?)",
+        (entity, entity_id, action, detail, actor, now_iso()),
+    )
 
 
 def count_table(table: str) -> int:

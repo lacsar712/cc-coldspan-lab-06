@@ -2,9 +2,10 @@
 """冷链跨段 · 廊道名册服务。"""
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
-from db import audit, connect, now_iso
+from db import audit, audit_in, connect, now_iso
 
 
 def _row(r: Any) -> dict[str, Any]:
@@ -75,6 +76,59 @@ def search_keyword(kw: str) -> list[dict[str, Any]]:
     if not kw:
         return rows
     return [r for r in rows if kw in "|".join(str(v) for v in r.values())]
+
+
+def occupy_lane(lane_code: str, box_code: str, lot_no: str, actor: str) -> dict[str, Any]:
+    """廊道占用锁：同一廊道同一箱只许一笔占用落账，并账不得并出第二笔。"""
+    lane_code = (lane_code or "").strip()
+    box_code = (box_code or "").strip()
+    lot_no = (lot_no or "").strip()
+    if not lane_code or not box_code or not lot_no:
+        raise ValueError("lane_code/box_code/lot_no不能为空")
+    with connect() as conn:
+        lane = conn.execute(
+            "SELECT id FROM lane_zone WHERE lane_code=?",
+            (lane_code,),
+        ).fetchone()
+        if not lane:
+            raise ValueError(f"廊道不存在：{lane_code}")
+        try:
+            cur = conn.execute(
+                "INSERT INTO lane_occupancy (lane_code, box_code, lot_no, actor, created_at) VALUES (?,?,?,?,?)",
+                (lane_code, box_code, lot_no, actor, now_iso()),
+            )
+            occ_id = int(cur.lastrowid)
+            audit_in(
+                conn,
+                "lane_occupancy",
+                occ_id,
+                "occupy",
+                f"廊道占用落账 {lane_code} ← {box_code}（{lot_no}）",
+                actor,
+            )
+            conn.commit()
+        except sqlite3.IntegrityError as exc:
+            conn.rollback()
+            raise ValueError(f"同一廊道同一箱已有一笔占用，禁止并出第二笔：{lane_code} ← {box_code}") from exc
+    with connect() as conn:
+        r = conn.execute("SELECT * FROM lane_occupancy WHERE id=?", (occ_id,)).fetchone()
+    if not r:
+        raise ValueError("占用写入后读取失败")
+    return dict(r)
+
+
+def list_occupancy(lane_code: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    """占用详情：按廊道回读占用账。"""
+    lane_code = (lane_code or "").strip()
+    with connect() as conn:
+        if lane_code:
+            cur = conn.execute(
+                "SELECT * FROM lane_occupancy WHERE lane_code=? ORDER BY id DESC LIMIT ?",
+                (lane_code, limit),
+            )
+        else:
+            cur = conn.execute("SELECT * FROM lane_occupancy ORDER BY id DESC LIMIT ?", (limit,))
+        return [_row(x) for x in cur.fetchall()]
 
 
 def summarize() -> dict[str, Any]:

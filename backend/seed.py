@@ -31,6 +31,7 @@ def seed_data() -> None:
             ("BOX-霜桥3", "L-E3", "SKU-VAX-T", 60, "正式收货", None),
             ("BOX-冰港9", "L-A2", "SKU-VAX-9", 90, "正式收货", "LOG-9005"),
             ("BOX-寒汀2", "L-B5", "SKU-VAX-2", 50, "影收", None),
+            ("BOX-越苗03", "L-E3", "SKU-VAX-2", 45, "影收", None),
         ]
         for i, (box, lane, sku, qty, st, logger) in enumerate(boxes, 1):
             conn.execute(
